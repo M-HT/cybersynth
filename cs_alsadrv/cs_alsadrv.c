@@ -60,10 +60,10 @@ unsigned char cs_effects_enabled = 1;
 unsigned char cs_chorus_enabled = 1;
 unsigned char cs_reverb_enabled = 1;
 unsigned char cs_midi_mode = 1; // 0 = CyberSound Mode, 1 = GM Mode, 2 = GS Mode
-unsigned int cs_number_of_voices = 32; // 0-128
+unsigned int cs_number_of_voices = 128; // 1-128
 unsigned int cs_sound_cache_size = 8192; // 2048-16384 kilobytes
 unsigned char cs_simd_enabled = 1;
-int32_t cs_volume_multiplier = 1 << 11; // linear volume multiplier in fixed-point format s.4.11
+int32_t cs_volume_multiplier = 4 << 11; // linear volume multiplier in fixed-point format s.4.11
 #ifdef __cplusplus
 }
 #endif
@@ -696,11 +696,11 @@ static void usage(const char *progname)
         "%s - CyberSynth\n"
         "Usage: %s [OPTIONS]...\n"
         "  -w PATH  Datafiles path (path to directory with *.iss files)\n"
-        "  -p NUM   Polyphony (0-128 [default=32])\n"
+        "  -p NUM   Polyphony (1-128 [default=128])\n"
         "  -e NUM   Effects (0=off, 1=on [default])\n"
         "  -c NUM   Chorus effect (0=off, 1=on [default])\n"
         "  -r NUM   Reverb effect (0=off, 1=on [default])\n"
-        "  -g FLT   Volume gain in decibels (0.0-24.0 [default=0.0])\n"
+        "  -g FLT   Volume gain in decibels (0.0-24.0 [default=12.042])\n"
         "  -m NUM   MIDI mode (0=CyberSound, 1=GM [default], 2=GS)\n"
         "  -k NUM   Sound cache size in kilobytes (2048-16384 [default=8192])\n"
         "  -x NUM   SIMD instructions (0=off, 1=on [default])\n"
@@ -741,7 +741,7 @@ static void read_arguments(int argc, char *argv[])
                     {
                         i++;
                         j = atoi(argv[i]);
-                        if (j >= 0 && j <= 128)
+                        if (j >= 1 && j <= 128)
                         {
                             cs_number_of_voices = j;
                         }
@@ -785,7 +785,7 @@ static void read_arguments(int argc, char *argv[])
                     {
                         i++;
                         k = atof(argv[i]);
-                        if (k > 0.0 && k <= 24.0)
+                        if (k >= 0.0 && k <= 24.0)
                         {
                             cs_volume_multiplier = (int32_t)(pow(10.0, k / 20.0) * 2048.0);
                         }
@@ -872,7 +872,9 @@ static int start_synth(void)
     event_buffer = (uint8_t *)x86_malloc(65536);
     if (event_buffer == NULL)
     {
-        stop_synth();
+#if !defined(x86_malloc)
+        x86_deinit_malloc();
+#endif
         fprintf(stderr, "Error allocating memory buffers\n");
         return -3;
     }
@@ -894,7 +896,10 @@ static int start_synth(void)
     // initialize D77
     if (!CS_SynthesizerActivate(NULL, CS_OUTPUT_GenerateAudio, 0, 0, NULL, NULL))
     {
-        stop_synth();
+        x86_free(event_buffer);
+#if !defined(x86_malloc)
+        x86_deinit_malloc();
+#endif
         fprintf(stderr, "Error initializing synth\n");
         return -4;
     }
@@ -903,7 +908,7 @@ static int start_synth(void)
     {
         stop_synth();
         fprintf(stderr, "Synth not initialized correctly (datafile error?)\n");
-        return 5;
+        return -5;
     }
 
 
