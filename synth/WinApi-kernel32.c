@@ -34,8 +34,15 @@
 #endif
 
 #if defined(_WIN32)
+#if defined(UNICODE) && !defined(_UNICODE)
+#define _UNICODE UNICODE
+#elif defined(_UNICODE) && !defined(UNICODE)
+#define UNICODE _UNICODE
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tchar.h>
+#include <malloc.h>
 #else
 #include <dirent.h>
 #include <sys/stat.h>
@@ -80,7 +87,11 @@ extern "C" {
 #endif
 extern void CCALL run_thread_proc(void *lpParameter, uint32_t (*lpStartAddress)(void *));
 
+#if defined(_WIN32)
+extern const _TCHAR *cs_bank_directory_path;
+#else
 extern const char *cs_bank_directory_path;
+#endif
 #ifdef __cplusplus
 }
 #endif
@@ -105,9 +116,43 @@ uint32_t CCALL CreateDirectoryA_c(const char * lpPathName, void * lpSecurityAttr
 
 void * CCALL CreateFileA_c(const char * lpFileName, uint32_t dwDesiredAccess, uint32_t dwShareMode, void * lpSecurityAttributes, uint32_t dwCreationDisposition, uint32_t dwFlagsAndAttributes, void * hTemplateFile)
 {
-    char *filepath;
     FILE *file;
     size_t len;
+
+#if defined(_WIN32) && defined(UNICODE)
+    int len2;
+    wchar_t *filepath;
+
+    len2 = MultiByteToWideChar(CP_UTF8, 0, lpFileName, -1, NULL, 0);
+    if (len2 == 0) return NULL;
+
+    len = (cs_bank_directory_path != NULL && *cs_bank_directory_path != 0) ? (wcslen(cs_bank_directory_path) + 1) : 0;
+
+    filepath = (wchar_t *)malloc((len + len2) * sizeof(wchar_t));
+    if (filepath == NULL) return NULL;
+
+    if (len)
+    {
+        memcpy(filepath, cs_bank_directory_path, (len - 1) * sizeof(wchar_t));
+        filepath[len - 1] = L'\\';
+    }
+
+    len2 = MultiByteToWideChar(CP_UTF8, 0, lpFileName, -1, filepath + len, len2);
+    if (len2 == 0)
+    {
+        free(filepath);
+        return NULL;
+    }
+
+#if (defined(_MSC_VER) && __STDC_WANT_SECURE_LIB__) || (defined(__MINGW32__) && defined(_UCRT)) || (defined(__STDC_LIB_EXT1__) && __STDC_WANT_LIB_EXT1__)
+    if (_wfopen_s(&file, filepath, L"rb")) file = NULL;
+#else
+    file = _wfopen(filepath, L"rb");
+#endif
+    free(filepath);
+    if (file == NULL) return NULL;
+#else
+    char *filepath;
 
     if (cs_bank_directory_path != NULL && *cs_bank_directory_path != 0)
     {
@@ -118,13 +163,14 @@ void * CCALL CreateFileA_c(const char * lpFileName, uint32_t dwDesiredAccess, ui
 #if (defined(_MSC_VER) && __STDC_WANT_SECURE_LIB__) || (defined(__MINGW32__) && defined(_UCRT)) || (defined(__STDC_LIB_EXT1__) && __STDC_WANT_LIB_EXT1__)
         sprintf_s(filepath, len, "%s/%s", cs_bank_directory_path, lpFileName);
 
-        if (fopen_s(&file, filepath, "rb")) return NULL;
+        if (fopen_s(&file, filepath, "rb")) file = NULL;
 #else
         snprintf(filepath, len, "%s/%s", cs_bank_directory_path, lpFileName);
 
         file = fopen(filepath, "rb");
-        if (file == NULL) return NULL;
 #endif
+        free(filepath);
+        if (file == NULL) return NULL;
     }
     else
     {
@@ -135,6 +181,7 @@ void * CCALL CreateFileA_c(const char * lpFileName, uint32_t dwDesiredAccess, ui
         if (file == NULL) return NULL;
 #endif
     }
+#endif
 
     if (sizeof(void *) > 4)
     {
@@ -172,7 +219,7 @@ uint32_t CCALL FindClose_c(void * hFindFile)
 {
     if (hFindFile == NULL) return 1;
 
-#ifdef _WIN32
+#if defined(_WIN32)
     if (sizeof(void *) > 4)
     {
         FindClose(*(HANDLE *)hFindFile);
@@ -199,32 +246,54 @@ uint32_t CCALL FindClose_c(void * hFindFile)
 
 void * CCALL FindFirstFileA_c(const char * lpFileName, void * lpFindFileData)
 {
-#ifdef _WIN32
+#if defined(_WIN32)
     HANDLE hFind;
-    char *filepath;
+    _TCHAR *filepath;
     size_t len;
+#if defined(UNICODE)
+    WIN32_FIND_DATAW find_file_data;
+#endif
 
     if (cs_bank_directory_path != NULL && *cs_bank_directory_path != 0)
     {
-        len = strlen(cs_bank_directory_path) + 7;
-        filepath = (char *)malloc(len);
+        len = _tcslen(cs_bank_directory_path) + 7;
+        filepath = (_TCHAR *)malloc(len * sizeof(_TCHAR));
         if (filepath == NULL) return INVALID_HANDLE32_VALUE;
 
 #if (defined(_MSC_VER) && __STDC_WANT_SECURE_LIB__) || (defined(__MINGW32__) && defined(_UCRT)) || (defined(__STDC_LIB_EXT1__) && __STDC_WANT_LIB_EXT1__)
-        sprintf_s(filepath, len, "%s\\%s", cs_bank_directory_path, "*.iss");
+        _stprintf_s(filepath, len, _T("%s\\%s"), cs_bank_directory_path, _T("*.iss"));
 #else
-        snprintf(filepath, len, "%s\\%s", cs_bank_directory_path, "*.iss");
+        _sntprintf(filepath, len, _T("%s\\%s"), cs_bank_directory_path, _T("*.iss"));
 #endif
 
-        hFind = FindFirstFileExA(filepath, FindExInfoBasic, (LPWIN32_FIND_DATAA)lpFindFileData, FindExSearchNameMatch, NULL, 0);
+#if defined(UNICODE)
+        hFind = FindFirstFileW(filepath, &find_file_data);
+#else
+        hFind = FindFirstFileA(filepath, (LPWIN32_FIND_DATAA)lpFindFileData);
+#endif
         free(filepath);
     }
     else
     {
-        hFind = FindFirstFileExA("*.iss", FindExInfoBasic, (LPWIN32_FIND_DATAA)lpFindFileData, FindExSearchNameMatch, NULL, 0);
+#if defined(UNICODE)
+        hFind = FindFirstFileW(L"*.iss", &find_file_data);
+#else
+        hFind = FindFirstFileA("*.iss", (LPWIN32_FIND_DATAA)lpFindFileData);
+#endif
     }
     if (hFind == INVALID_HANDLE_VALUE) return INVALID_HANDLE32_VALUE;
 
+#if defined(UNICODE)
+    memset(lpFindFileData, 0, sizeof(WIN32_FIND_DATAA));
+    while ((find_file_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !WideCharToMultiByte(CP_UTF8, 0, find_file_data.cFileName, -1, ((LPWIN32_FIND_DATAA)lpFindFileData)->cFileName, 64, NULL, NULL))
+    {
+        if (!FindNextFileW(hFind, &find_file_data))
+        {
+            FindClose(hFind);
+            return INVALID_HANDLE32_VALUE;
+        }
+    }
+#else
     while ((((LPWIN32_FIND_DATAA)lpFindFileData)->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || strlen(((LPWIN32_FIND_DATAA)lpFindFileData)->cFileName) >= 64)
     {
         if (!FindNextFileA(hFind, (LPWIN32_FIND_DATAA)lpFindFileData))
@@ -233,6 +302,7 @@ void * CCALL FindFirstFileA_c(const char * lpFileName, void * lpFindFileData)
             return INVALID_HANDLE32_VALUE;
         }
     }
+#endif
 
     if (sizeof(void *) > 4)
     {
@@ -352,15 +422,27 @@ void * CCALL FindFirstFileA_c(const char * lpFileName, void * lpFindFileData)
 
 uint32_t FindNextFileA_c(void * hFindFile, void * lpFindFileData)
 {
-#ifdef _WIN32
+#if defined(_WIN32)
     HANDLE hFind;
+#if defined(UNICODE)
+    WIN32_FIND_DATAW find_file_data;
+#endif
 
     hFind = (sizeof(void *) > 4) ? *(HANDLE *)hFindFile : (HANDLE)hFindFile;
+#if defined(UNICODE)
+    memset(lpFindFileData, 0, sizeof(WIN32_FIND_DATAA));
+    do
+    {
+        if (!FindNextFileW(hFind, &find_file_data)) return 0;
+    }
+    while ((find_file_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !WideCharToMultiByte(CP_UTF8, 0, find_file_data.cFileName, -1, ((LPWIN32_FIND_DATAA)lpFindFileData)->cFileName, 64, NULL, NULL));
+#else
     do
     {
         if (!FindNextFileA(hFind, (LPWIN32_FIND_DATAA)lpFindFileData)) return 0;
     }
     while ((((LPWIN32_FIND_DATAA)lpFindFileData)->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || strlen(((LPWIN32_FIND_DATAA)lpFindFileData)->cFileName) >= 64);
+#endif
 
     return 1;
 #else
@@ -465,7 +547,11 @@ void * CCALL GlobalAlloc_c(uint32_t uFlags, uint32_t dwBytes)
 #endif
     {
 #if defined(_WIN32)
+#if defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR)
+        hMem = __mingw_aligned_malloc(dwBytes ? dwBytes : 1, ALIGNMENT);
+#else
         hMem = _aligned_malloc(dwBytes, ALIGNMENT);
+#endif
         if (hMem == NULL) return NULL;
 #else
         if (0 != posix_memalign(&hMem, ALIGNMENT, dwBytes)) return NULL;
@@ -495,7 +581,11 @@ void * CCALL GlobalFree_c(void * hMem)
 #endif
     {
 #if defined(_WIN32)
+#if defined(__MINGW32__) && !defined(__MINGW64_VERSION_MAJOR)
+        __mingw_aligned_free(hMem);
+#else
         _aligned_free(hMem);
+#endif
 #else
         free(hMem);
 #endif

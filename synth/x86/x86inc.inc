@@ -22,5 +22,5 @@
 ;;  SOFTWARE.
 ;;
 
-extern x86_read_fs_dword
-extern x86_write_fs_dword
+;extern x86_read_fs_dword
+;extern x86_write_fs_dword
